@@ -47,5 +47,11 @@
     "url": "https://app.plex.tv/",
     "description": "movies, shows and anime from my server",
     "icon": "plex"
+  },
+  {
+    "label": "popotier",
+    "url": "https://popotier.linkenparis.com",
+    "description": "meal planning, recipes and shopping lists",
+    "icon": "marmite"
   }
 ]

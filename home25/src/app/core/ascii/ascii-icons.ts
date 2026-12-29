@@ -23,6 +23,9 @@ const seg = (ax: number, ay: number, bx: number, by: number, width: number): Tes
   return Math.hypot(u - ax - t * (bx - ax), v - ay - t * (by - ay)) <= width;
 };
 const ell = (x: number, y: number, rx: number, ry: number): Test => (u, v) => ((u - x) / rx) ** 2 + ((v - y) / ry) ** 2 <= 1;
+/** Rectangle aux coins arrondis de rayon r. */
+const rrect = (a: number, b: number, c: number, d: number, r: number): Test => (u, v) =>
+  rect(a, b, c, d)(u, v) && Math.hypot(Math.max(a + r - u, 0, u - c + r), Math.max(b + r - v, 0, v - d + r)) <= r;
 const any = (...tests: Test[]): Test => (u, v) => tests.some((t) => t(u, v));
 const cut = (a: Test, b: Test): Test => (u, v) => a(u, v) && !b(u, v);
 
@@ -161,6 +164,14 @@ const ICONS: Record<string, Layer[]> = {
     [rect(0.1, 0.2, 0.9, 0.8), ':', '#'],
     [tri(0.42, 0.34, 0.42, 0.66, 0.66, 0.5), '#', '#']
   ],
+  // Marmite : reprise de l'icône de popotier (web/public/icone.svg) — cuve à fond
+  // arrondi, couvercle en barre, bouton, deux poignées pleines.
+  marmite: [
+    [cut(rect(0.176, 0.391, 0.824, 0.792), any(cut(rect(0.176, 0.591, 0.376, 0.792), disc(0.376, 0.591, 0.2)), cut(rect(0.624, 0.591, 0.824, 0.792), disc(0.624, 0.591, 0.2)))), ':', '#'],
+    [any(rrect(0.033, 0.429, 0.166, 0.496, 0.033), rrect(0.834, 0.429, 0.967, 0.496, 0.033)), '=', '#'],
+    [rrect(0.119, 0.315, 0.881, 0.401, 0.043), '=', '#'],
+    [rrect(0.433, 0.21, 0.567, 0.296, 0.043), '#', '#']
+  ],
   // Par défaut : un losange évidé.
   default: [
     [(u, v) => Math.abs(u - 0.5) + Math.abs(v - 0.5) <= 0.4, ':', '#'],
@@ -170,6 +181,7 @@ const ICONS: Record<string, Layer[]> = {
 
 const KEYWORDS: [RegExp, string][] = [
   [/clip/, 'clipboard'],
+  [/popot|marmite|recette|repas|cuisine/, 'marmite'],
   [/plex|media|film/, 'plex'],
   [/p2p|transfer|share/, 'p2p'],
   [/tricount|compte|split/, 'tricount'],
