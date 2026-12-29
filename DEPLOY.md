@@ -210,7 +210,9 @@ Nginx :80/:443
 Le dépôt contient maintenant deux workflows :
 
 - `.github/workflows/ci.yml` : vérifie le build SSR Angular et la syntaxe du backend à chaque push/PR.
-- `.github/workflows/deploy.yml` : build le frontend puis déploie sur le serveur Linux via SSH lors d'un push sur `main`.
+- `.github/workflows/deploy.yml` : build le frontend puis déploie sur le serveur Linux via SSH. Lancement manuel seulement
+  (onglet Actions) : il ne part plus à chaque push sur `main`, car le serveur actuel n'accepte pas de connexion SSH.
+  Pour le réactiver, remettre le déclencheur `push` dans le fichier.
 
 ### Secrets GitHub à créer
 
@@ -251,7 +253,7 @@ EOF
 
 ### Premier déploiement
 
-Le premier push sur `main` va :
+Le premier lancement du workflow va :
 
 1. builder le frontend SSR dans GitHub Actions ;
 2. envoyer une archive sur le serveur ;

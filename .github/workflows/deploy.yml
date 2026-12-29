@@ -1,9 +1,9 @@
 name: Deploy
 
+# Lancement manuel seulement : le serveur (zerveur) n'accepte pas de connexion SSH,
+# l'envoi de l'archive échouait donc à chaque push. La mise en ligne se fait à la main
+# sur le serveur, avec les mêmes étapes que ci-dessous.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
