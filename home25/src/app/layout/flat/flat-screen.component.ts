@@ -21,15 +21,16 @@ import { iconFor } from '../../core/ascii/ascii-icons';
 import { HubLink, HubService } from '../../core/services/hub.service';
 import { Sky, SkyService } from '../../core/services/sky.service';
 import { AsciiStageComponent } from '../../features/ascii-stage/ascii-stage.component';
+import { SkyBackdropComponent } from '../../features/sky-backdrop/sky-backdrop.component';
 import { StoreService } from '../../features/weather/services/store.service';
 
 /**
  * Écran « flat » : grands noms sur une bande à défilement latéral, icône ASCII
- * en volume, fond en aplat qui suit la couleur du ciel.
+ * en volume, fond en aplat qui suit la couleur du ciel, sous une nappe de nuages.
  */
 @Component({
   selector: 'app-flat-screen',
-  imports: [AsciiStageComponent],
+  imports: [AsciiStageComponent, SkyBackdropComponent],
   templateUrl: './flat-screen.component.html',
   styleUrl: './flat-screen.component.scss'
 })
@@ -70,6 +71,10 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
   /** Décalage d'heure de test, pour l'indication en bas d'écran. */
   get testHours(): number {
     return this.skyService.offsetHours;
+  }
+  /** Couverture nuageuse de test, en pourcentage, pour l'indication en bas d'écran. */
+  get testCover(): number | null {
+    return this.skyService.coverPercent;
   }
   readonly count = computed(() => {
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -450,6 +455,14 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
         // Outil de test, en développement seulement : avance l'heure du ciel d'une heure.
         if (isDevMode()) {
           this.skyService.advanceHour();
+          this.refresh();
+        }
+        break;
+      case 'c':
+      case 'C':
+        // Outil de test, en développement seulement : fait défiler la couverture nuageuse (0 à 100 %).
+        if (isDevMode()) {
+          this.skyService.cycleCover();
           this.refresh();
         }
         break;

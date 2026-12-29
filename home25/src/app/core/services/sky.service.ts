@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 
-/** Effet joué dans le rectangle ASCII. */
-export type SkyEffect = 'none' | 'rain' | 'drizzle' | 'storm' | 'snow' | 'fog' | 'stars';
+/** Effet joué dans le rectangle ASCII, en plus des nuages et des étoiles. */
+export type SkyEffect = 'none' | 'rain' | 'drizzle' | 'storm' | 'snow' | 'fog';
 
 export interface Sky {
   /** Famille de temps (clear, rain, snow...), utile pour le débogage. */
@@ -9,11 +9,27 @@ export interface Sky {
   /** Couleur de fond en aplat. */
   color: string;
   effect: SkyEffect;
+  /** Part du ciel couverte par les nuages, de 0 à 1 (`clouds.all`). */
+  cover: number;
+  /** Vitesse du vent, en m/s (`wind.speed`). */
+  wind: number;
+  /** Sens du vent à l'écran : 1 pousse vers la droite (vent d'ouest), -1 vers la gauche. */
+  drift: 1 | -1;
+  /** Force des précipitations, de 0 (aucune) à 1 (10 mm/h et plus). */
+  intensity: number;
+  /** Part de jour : 0 la nuit, 1 en journée. */
+  daylight: number;
+  /** La nuit, par temps sec : les étoiles se voient dans les trouées. */
+  stars: boolean;
 }
 
 interface WeatherLike {
   weather?: { id: number; icon?: string }[];
   sys?: { sunrise?: number; sunset?: number };
+  clouds?: { all?: number };
+  wind?: { speed?: number; deg?: number };
+  rain?: { '1h'?: number };
+  snow?: { '1h'?: number };
 }
 
 interface Family {
@@ -24,22 +40,28 @@ interface Family {
   /** Part de teinte chaude au lever et au coucher : forte par ciel dégagé, nulle sous l'orage. */
   warm: number;
   effect: SkyEffect;
+  /** Couverture (0 à 1) et précipitations (mm/h) supposées quand la météo ne les donne pas, ou en test. */
+  cover: number;
+  rate: number;
 }
 
 // Toutes les teintes restent assez sombres pour garder le texte clair lisible.
 const FAMILIES: Record<string, Family> = {
-  clear: { noon: '#4d89ab', night: '#1f3550', warm: 1, effect: 'none' },
-  clouds: { noon: '#5c88a2', night: '#263a4c', warm: 0.7, effect: 'none' },
-  overcast: { noon: '#687f8c', night: '#2a3a48', warm: 0.25, effect: 'none' },
-  drizzle: { noon: '#5a7686', night: '#26343f', warm: 0.15, effect: 'drizzle' },
-  rain: { noon: '#4a6475', night: '#24323d', warm: 0.1, effect: 'rain' },
-  storm: { noon: '#3b4553', night: '#20262f', warm: 0, effect: 'storm' },
-  snow: { noon: '#71899a', night: '#33424f', warm: 0.15, effect: 'snow' },
-  fog: { noon: '#6c7d85', night: '#333d44', warm: 0.2, effect: 'fog' }
+  clear: { noon: '#4d89ab', night: '#1f3550', warm: 1, effect: 'none', cover: 0, rate: 0 },
+  clouds: { noon: '#5c88a2', night: '#263a4c', warm: 0.7, effect: 'none', cover: 0.4, rate: 0 },
+  overcast: { noon: '#687f8c', night: '#2a3a48', warm: 0.25, effect: 'none', cover: 1, rate: 0 },
+  drizzle: { noon: '#5a7686', night: '#26343f', warm: 0.15, effect: 'drizzle', cover: 0.85, rate: 0.8 },
+  rain: { noon: '#4a6475', night: '#24323d', warm: 0.1, effect: 'rain', cover: 0.85, rate: 3 },
+  storm: { noon: '#3b4553', night: '#20262f', warm: 0, effect: 'storm', cover: 0.95, rate: 8 },
+  snow: { noon: '#71899a', night: '#33424f', warm: 0.15, effect: 'snow', cover: 0.9, rate: 2 },
+  fog: { noon: '#6c7d85', night: '#333d44', warm: 0.2, effect: 'fog', cover: 0.6, rate: 0 }
 };
 
 const TWILIGHT = '#9a6a70';
 const PREVIEW_ORDER = ['rain', 'snow', 'storm', 'fog', 'drizzle', 'clear', 'overcast'];
+const PREVIEW_COVERS = [0, 0.25, 0.5, 0.75, 1];
+/** Précipitations qui valent une force de 1, en mm/h. */
+const FULL_RATE = 10;
 const MINUTE = 60;
 const HOUR = 3600;
 
@@ -64,15 +86,44 @@ function mix(a: string, b: string, t: number): string {
   );
 }
 
+/** Teintes à mi-chemin entre deux familles ; `t` = 0 donne `a`, 1 donne `b`. */
+function blend(a: Family, b: Family, t: number): Pick<Family, 'noon' | 'night' | 'warm'> {
+  return {
+    noon: mix(a.noon, b.noon, t),
+    night: mix(a.night, b.night, t),
+    warm: a.warm + (b.warm - a.warm) * clamp(t)
+  };
+}
+
+/**
+ * Précipitations en mm/h d'après le code OpenWeather, quand la mesure sur une heure manque :
+ * le dernier chiffre du code suit la force (500 faible, 501 modérée, 502 forte...).
+ */
+function rateOf(id: number | undefined, fallback: number): number {
+  if (id === undefined) {
+    return fallback;
+  }
+  const step = id % 10;
+  if (id >= 300 && id < 400) return step === 0 ? 0.3 : step === 1 ? 0.8 : 1.5;
+  if (id >= 200 && id < 700) return step === 0 ? 1 : step === 1 ? 4 : 10;
+  return fallback;
+}
+
 @Injectable({ providedIn: 'root' })
 export class SkyService {
   /** Famille forcée (`?sky=rain`, ou touche de test) ; `null` = météo réelle. */
   private forcedFamily: string | null = null;
   /** Heure forcée de nuit (`?sky=rain-night`). */
   private forcedNight = false;
+  /** Couverture forcée (`?cover=65`, ou touche de test) ; `null` = météo réelle. */
+  private forcedCover: number | null = null;
   /** Décalage d'heure de test, pour voir défiler la journée. */
   private hourOffset = 0;
   private previewIndex = -1;
+  private coverIndex = -1;
+
+  /** Fin de l'éclair en cours, sur l'horloge de `performance.now()` : le fond s'éclaire jusque-là. */
+  flashUntil = 0;
 
   constructor() {
     this.readUrl();
@@ -80,12 +131,17 @@ export class SkyService {
 
   /** Vrai quand le ciel est forcé pour un test : il ne doit pas être mémorisé. */
   get previewing(): boolean {
-    return this.forcedFamily !== null || this.forcedNight || this.hourOffset !== 0;
+    return this.forcedFamily !== null || this.forcedNight || this.forcedCover !== null || this.hourOffset !== 0;
   }
 
   /** Décalage d'heure de test en cours, en heures. */
   get offsetHours(): number {
     return this.hourOffset;
+  }
+
+  /** Couverture de test en cours, en pourcentage ; `null` = météo réelle. */
+  get coverPercent(): number | null {
+    return this.forcedCover === null ? null : Math.round(this.forcedCover * 100);
   }
 
   /** Passe au temps de test suivant (pluie, neige, orage...), puis revient à la météo réelle. */
@@ -94,22 +150,43 @@ export class SkyService {
     this.forcedFamily = this.previewIndex < 0 ? null : PREVIEW_ORDER[this.previewIndex];
   }
 
+  /** Passe à la couverture de test suivante (0, 25, 50, 75, 100 %), puis revient à la météo réelle. */
+  cycleCover(): void {
+    this.coverIndex = this.coverIndex + 1 > PREVIEW_COVERS.length - 1 ? -1 : this.coverIndex + 1;
+    this.forcedCover = this.coverIndex < 0 ? null : PREVIEW_COVERS[this.coverIndex];
+  }
+
   /** Avance l'heure de test d'une heure ; revient à l'heure réelle après un tour complet. */
   advanceHour(): void {
     this.hourOffset = (this.hourOffset + 1) % 24;
   }
 
+  /** Un éclair vient de partir : le fond de page s'éclaire un court instant. */
+  flash(milliseconds = 190): void {
+    this.flashUntil = performance.now() + milliseconds;
+  }
+
   /**
-   * Traduit la météo et l'heure en couleur de ciel et en effet. La couleur glisse
-   * en continu au fil de la journée : nuit, aube, matin, midi, soir, crépuscule.
+   * Traduit la météo et l'heure en ciel : couleur, nuages, vent, précipitations. La couleur
+   * glisse en continu au fil de la journée (nuit, aube, midi, crépuscule) et avec la
+   * couverture nuageuse (du bleu dégagé au gris couvert).
    * Renvoie `null` tant que la météo n'est pas chargée.
    */
   read(weather: WeatherLike | null | undefined, nowSeconds = Date.now() / 1000): Sky | null {
-    const key = this.forcedFamily ?? this.familyOf(weather?.weather?.[0]?.id);
+    const id = weather?.weather?.[0]?.id;
+    const key = this.forcedFamily ?? this.familyOf(id);
     if (!key) {
       return null;
     }
     const family = FAMILIES[key];
+    // En test, la famille forcée apporte sa couverture et ses précipitations types.
+    const real = this.forcedFamily === null ? weather : null;
+
+    const measured = real?.clouds?.all;
+    const cover = clamp(this.forcedCover ?? (measured === undefined ? family.cover : measured / 100));
+    const wet = family.effect !== 'none' && family.effect !== 'fog';
+    const rate = real?.rain?.['1h'] ?? real?.snow?.['1h'] ?? rateOf(real ? id : undefined, family.rate);
+    const intensity = wet ? clamp(Math.sqrt(rate / FULL_RATE)) : 0;
 
     // Sans heures de lever et de coucher, on suppose 7 h et 19 h, heure locale.
     const midnight = new Date(nowSeconds * 1000).setHours(0, 0, 0, 0) / 1000;
@@ -126,6 +203,11 @@ export class SkyService {
       now -= day;
     }
 
+    // Teintes : par temps sec, entre le ciel dégagé et le ciel couvert selon la couverture ;
+    // sous la pluie ou la neige, d'autant plus proches de celles de la famille que ça tombe fort.
+    const dry = blend(FAMILIES['clear'], FAMILIES['overcast'], smooth(cover));
+    const tones = key === 'fog' ? family : wet ? blend({ ...family, ...dry }, family, 0.5 + 0.5 * intensity) : dry;
+
     // Part de jour : 0 la nuit, 1 en journée, en fondu autour du lever et du coucher.
     const daylight = Math.min(
       smooth((now - (sunrise - 30 * MINUTE)) / (75 * MINUTE)),
@@ -133,18 +215,28 @@ export class SkyService {
     );
     // Hauteur du soleil : 0 à l'horizon, 1 à midi. La teinte s'éclaircit vers midi.
     const height = now > sunrise && now < sunset ? Math.sin((Math.PI * (now - sunrise)) / (sunset - sunrise)) : 0;
-    const lowSun = mix(family.noon, family.night, 0.28);
-    const dayColor = mix(lowSun, family.noon, Math.pow(height, 0.7));
-    const base = mix(family.night, dayColor, daylight);
+    const lowSun = mix(tones.noon, tones.night, 0.28);
+    const dayColor = mix(lowSun, tones.noon, Math.pow(height, 0.7));
+    const base = mix(tones.night, dayColor, daylight);
 
     // Teinte chaude, au plus fort pile au lever et au coucher.
     const bump = (moment: number) => clamp(1 - Math.abs(now - moment) / (45 * MINUTE));
-    const glow = Math.max(bump(sunrise), bump(sunset)) * family.warm * 0.75;
+    const glow = Math.max(bump(sunrise), bump(sunset)) * tones.warm * 0.75;
+
+    // `wind.deg` donne d'où vient le vent : d'ouest (270°), il pousse les nuages vers la droite.
+    const degrees = real?.wind?.deg;
+    const drift = degrees !== undefined && Math.sin((degrees * Math.PI) / 180) > 1e-9 ? -1 : 1;
 
     return {
       key,
       color: mix(base, TWILIGHT, glow),
-      effect: key === 'clear' && daylight < 0.15 ? 'stars' : family.effect
+      effect: family.effect,
+      cover,
+      wind: Math.max(0, real?.wind?.speed ?? 4),
+      drift,
+      intensity,
+      daylight,
+      stars: daylight < 0.15 && family.effect === 'none' && cover < 1
     };
   }
 
@@ -161,10 +253,15 @@ export class SkyService {
     return 'overcast';
   }
 
-  /** `?sky=rain`, `?sky=snow-night`... force un ciel dès l'adresse, pour prévisualiser. */
+  /** `?sky=rain`, `?sky=snow-night`, `?cover=65`... forcent un ciel dès l'adresse, pour prévisualiser. */
   private readUrl(): void {
     try {
-      const name = new URLSearchParams(globalThis.location?.search ?? '').get('sky');
+      const params = new URLSearchParams(globalThis.location?.search ?? '');
+      const percent = params.get('cover');
+      if (percent !== null && percent !== '' && Number.isFinite(Number(percent))) {
+        this.forcedCover = clamp(Number(percent) / 100);
+      }
+      const name = params.get('sky');
       if (!name) {
         return;
       }

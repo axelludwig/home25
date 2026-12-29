@@ -16,6 +16,9 @@
 }
 
 .screen {
+  /* Au-dessus de la nappe de nuages, qui occupe tout le fond. */
+  position: relative;
+  z-index: 1;
   height: 100%;
   box-sizing: border-box;
   padding: clamp(1.2rem, 3vw, 2.25rem) var(--flat-pad) clamp(1rem, 2.4vw, 1.75rem);

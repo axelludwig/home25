@@ -1,3 +1,6 @@
+<!-- Derrière tout l'écran : la nappe de nuages du moment. -->
+<app-sky-backdrop [sky]="sky"></app-sky-backdrop>
+
 <div class="screen" [class.ready]="ready()">
   <header class="top">
     <button class="brand" type="button" (click)="onBrandClick()" aria-label="linkenparis.com">linkenparis.com</button>
@@ -44,7 +47,7 @@
     </div>
     <a class="stage" [href]="current()?.url" target="_blank" rel="noopener noreferrer"
       [attr.aria-label]="'ouvrir ' + (current()?.label ?? '')">
-      <app-ascii-stage [icon]="icon()" [effect]="sky?.effect ?? 'none'"></app-ascii-stage>
+      <app-ascii-stage [icon]="icon()" [sky]="sky"></app-ascii-stage>
     </a>
   </section>
 
@@ -54,6 +57,7 @@
     @if (dev) {
     <span class="hint"><kbd>W</kbd>temps de test{{ sky && sky.key ? ' · ' + sky.key : '' }}</span>
     <span class="hint"><kbd>H</kbd>heure de test{{ testHours ? ' · +' + testHours + ' h' : '' }}</span>
+    <span class="hint"><kbd>C</kbd>nuages de test{{ testCover === null ? '' : ' · ' + testCover + ' %' }}</span>
     }
   </footer>
 </div>

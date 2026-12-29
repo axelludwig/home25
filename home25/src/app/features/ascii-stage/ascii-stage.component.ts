@@ -11,29 +11,56 @@ import {
   input
 } from '@angular/core';
 import { renderIcon } from '../../core/ascii/ascii-icons';
-import { SkyEffect } from '../../core/services/sky.service';
+import { cloudField, thresholds } from '../../core/sky/cloud-field';
+import { Sky, SkyEffect, SkyService } from '../../core/services/sky.service';
 
 interface Particle {
   x: number;
   y: number;
+  /** Tirages propres à la particule, entre 0 et 1 : sa vitesse, et son caractère sous la pluie. */
   speed: number;
-  char: string;
+  weight: number;
+  /** Choix du caractère dans la liste de l'effet. */
+  pick: number;
   phase: number;
   length: number;
 }
 
+interface Star {
+  x: number;
+  y: number;
+  phase: number;
+  char: string;
+}
+
+/** Chute d'une précipitation : part des cases occupées, pente (colonnes par ligne), vitesse (lignes par image). */
+interface Fall {
+  density: number;
+  slant: number;
+  speed: (particle: Particle) => number;
+}
+
 /** Cadence de l'icône ; l'effet météo avance une image sur deux. */
 const FRAME_MS = 35;
+const SKY_STEP_SECONDS = (2 * FRAME_MS) / 1000;
 /** Angles atteints quand le pointeur est au bord de la fenêtre, en radians. */
 const MAX_TURN = 1.0;
 const MAX_TILT = 0.6;
 const CHAR_WIDTH_EM = 0.6;
 const LINE_HEIGHT = 1.15;
+/** Part du rectangle, en partant du haut, où les nuages sont pleins ; ils s'effilochent dessous. */
+const CLOUD_BAND = 0.34;
+/** Du bord au cœur du nuage. Les nuages de pluie sont plus chargés. */
+const LIGHT_CLOUD = ['·', ':', '-', '='];
+const HEAVY_CLOUD = ['·', ':', '-', '=', '%'];
+/** Une goutte sans nuage au-dessus d'elle attend son tour, hors du rectangle. */
+const WAITING = -99;
 
 /**
  * Rectangle de caractères : au premier plan une icône qui suit le pointeur (de face
- * quand il est sur elle) et, derrière,
- * un léger effet météo (pluie, neige, brume, éclairs, étoiles).
+ * quand il est sur elle) et, derrière, le ciel du moment : des nuages qui dérivent avec
+ * le vent, autant que le ciel est couvert, et ce qui en tombe (pluie, neige, éclairs),
+ * ou la brume, ou les étoiles dans les trouées.
  */
 @Component({
   selector: 'app-ascii-stage',
@@ -67,7 +94,7 @@ const LINE_HEIGHT = 1.15;
 })
 export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   readonly icon = input('default');
-  readonly effect = input<SkyEffect>('none');
+  readonly sky = input<Sky | null>(null);
 
   @ViewChild('sky') private skyRef!: ElementRef<HTMLPreElement>;
   @ViewChild('front') private frontRef!: ElementRef<HTMLPreElement>;
@@ -76,6 +103,14 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   private rows = 0;
   private particles: Particle[] = [];
   private particlesFor = '';
+  private stars: Star[] = [];
+  private starsFor = '';
+  /** Par case : 0 pour le ciel, sinon l'épaisseur du nuage. Par colonne : la ligne la plus basse du nuage. */
+  private cloudAt = new Uint8Array(0);
+  private cloudBase = new Int16Array(0);
+  private cloudValues = new Float32Array(0);
+  /** Chemin parcouru par les nuages, en colonnes. */
+  private travelled = 0;
   private frame = 0;
   private ticks = 0;
   /** Orientation visée (d'après le pointeur) et orientation affichée, qui la rattrape en douceur. */
@@ -101,7 +136,8 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   constructor(
     @Inject(PLATFORM_ID) private platformId: object,
     private host: ElementRef<HTMLElement>,
-    private zone: NgZone
+    private zone: NgZone,
+    private skyService: SkyService
   ) {}
 
   ngAfterViewInit(): void {
@@ -159,10 +195,14 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
     const fontSize = parseFloat(getComputedStyle(el).fontSize) || 13;
     this.cols = Math.max(0, Math.floor(el.clientWidth / (fontSize * CHAR_WIDTH_EM)));
     this.rows = Math.max(0, Math.floor(el.clientHeight / (fontSize * LINE_HEIGHT)));
+    this.cloudAt = new Uint8Array(this.cols * this.rows);
+    this.cloudBase = new Int16Array(this.cols);
+    this.cloudValues = new Float32Array(this.cols * this.rows);
     this.particlesFor = '';
+    this.starsFor = '';
   }
 
-  /** `advance` : fait aussi avancer l'effet météo d'une image. */
+  /** `advance` : fait aussi avancer le ciel d'une image. */
   private draw(advance = false): void {
     const { cols, rows } = this;
     if (!this.frontRef || cols < 8 || rows < 4) {
@@ -207,130 +247,284 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
 
   private drawSky(front: string[], still: boolean, moving: boolean): string[] {
     const { cols, rows } = this;
-    const effect = this.effect();
-    const sky = new Array<string>(cols * rows).fill(' ');
-    if (effect === 'none') {
-      return sky;
+    const size = cols * rows;
+    const cells = new Array<string>(size).fill(' ');
+    const sky = this.sky();
+    if (!sky) {
+      return cells;
     }
 
-    const key = `${effect}:${cols}x${rows}`;
-    if (this.particlesFor !== key) {
-      this.particles = this.seed(effect);
-      this.particlesFor = key;
-    }
-
-    // Jamais derrière l'icône : l'effet reste dans les cases vides.
+    // Jamais derrière l'icône : le ciel reste dans les cases vides.
     const put = (x: number, y: number, char: string) => {
       const c = Math.floor(x);
       const r = Math.floor(y);
       if (c >= 0 && r >= 0 && c < cols && r < rows && front[r * cols + c] === ' ') {
-        sky[r * cols + c] = char;
+        cells[r * cols + c] = char;
       }
     };
 
+    // Nuages : ils dérivent avec le vent. La brume a son propre effet, sans nuages.
+    if (moving) {
+      this.travelled += sky.drift * (0.4 + sky.wind * 0.28) * SKY_STEP_SECONDS;
+    }
+    const cloudy = sky.cover > 0 && sky.effect !== 'fog';
+    if (cloudy) {
+      this.sampleClouds(sky);
+    } else {
+      this.cloudAt.fill(0);
+      this.cloudBase.fill(-1);
+    }
+
+    if (sky.stars) {
+      this.drawStars(put);
+    }
+
+    if (cloudy) {
+      const ramp = sky.intensity > 0 ? HEAVY_CLOUD : LIGHT_CLOUD;
+      for (let i = 0; i < size; i++) {
+        if (this.cloudAt[i] && front[i] === ' ') {
+          cells[i] = ramp[this.cloudAt[i] - 1];
+        }
+      }
+    }
+
+    if (sky.effect === 'fog') {
+      this.drawFog(put, moving);
+    } else if (sky.effect !== 'none') {
+      this.drawFall(sky, put, moving, cloudy);
+    } else {
+      this.particles = [];
+      this.particlesFor = '';
+    }
+
+    if (sky.effect === 'storm' && !still) {
+      this.drawBolt(put, cloudy);
+    } else {
+      this.bolt = null;
+    }
+    return cells;
+  }
+
+  /**
+   * Remplit `cloudAt` et `cloudBase`. Le haut du rectangle est couvert à hauteur de la
+   * couverture nuageuse : rien à 0 %, une couche pleine à 100 %.
+   */
+  private sampleClouds(sky: Sky): void {
+    const { cols, rows, cloudAt, cloudBase, cloudValues } = this;
+    cloudAt.fill(0);
+    cloudBase.fill(-1);
+    // Décalage par colonnes entières : les nuages glissent sans que leurs caractères scintillent.
+    const near = Math.floor(this.travelled);
+    const far = Math.floor(this.travelled * 1.5);
+    const levels = (sky.intensity > 0 ? HEAVY_CLOUD : LIGHT_CLOUD).length;
+    // Sous la bande pleine, il faut un nuage de plus en plus épais pour descendre encore.
+    const sinkAt = (r: number) => (r / rows < CLOUD_BAND ? 0 : Math.pow((r / rows - CLOUD_BAND) / 0.22, 1.5) * 0.5);
+
+    let bandRows = 0;
+    for (let r = 0; r < rows && sinkAt(r) <= 1; r++) {
+      if (sinkAt(r) === 0) {
+        bandRows = r + 1;
+      }
+      for (let c = 0; c < cols; c++) {
+        cloudValues[r * cols + c] = cloudField((c - near) / 24, (c - far) / 24, r / 5.2);
+      }
+    }
+    const threshold = sky.cover >= 1 ? 0 : thresholds(cloudValues, bandRows * cols, [sky.cover])[0];
+    for (let r = 0; r < rows; r++) {
+      const sink = sinkAt(r);
+      if (sink > 1) {
+        break;
+      }
+      for (let c = 0; c < cols; c++) {
+        const depth = cloudValues[r * cols + c] - sink - threshold;
+        if (depth >= 0) {
+          cloudAt[r * cols + c] = 1 + Math.min(levels - 1, Math.floor(depth / 0.035));
+          cloudBase[c] = r;
+        }
+      }
+    }
+  }
+
+  /** Étoiles fixes qui scintillent, cachées par les nuages qui passent. */
+  private drawStars(put: (x: number, y: number, char: string) => void): void {
+    const { cols, rows } = this;
+    const key = `${cols}x${rows}`;
+    if (this.starsFor !== key) {
+      this.stars = Array.from({ length: Math.round(cols * rows * 0.008) }, () => ({
+        x: Math.floor(Math.random() * cols),
+        y: Math.floor(Math.random() * rows),
+        phase: Math.floor(Math.random() * 40),
+        char: Math.random() < 0.3 ? '.' : '·'
+      }));
+      this.starsFor = key;
+    }
+    for (const star of this.stars) {
+      if (!this.cloudAt[star.y * cols + star.x]) {
+        put(star.x, star.y, (this.frame + star.phase) % 40 < 3 ? '+' : star.char);
+      }
+    }
+  }
+
+  private newParticle(): Particle {
+    return {
+      x: Math.random() * this.cols,
+      y: Math.random() * this.rows,
+      speed: Math.random(),
+      weight: Math.random(),
+      pick: Math.floor(Math.random() * 12),
+      phase: Math.floor(Math.random() * 40),
+      length: 1
+    };
+  }
+
+  /** Brume : des traits qui glissent lentement à l'horizontale. */
+  private drawFog(put: (x: number, y: number, char: string) => void, moving: boolean): void {
+    const { cols, rows } = this;
+    const key = `fog:${cols}x${rows}`;
+    if (this.particlesFor !== key) {
+      this.particles = Array.from({ length: Math.round(rows * 0.9) }, () => ({
+        ...this.newParticle(),
+        length: 6 + Math.floor(Math.random() * 12)
+      }));
+      this.particlesFor = key;
+    }
+    const chars = ['~', '-', '-'];
     for (const p of this.particles) {
       if (moving) {
-        this.move(p, effect);
-      }
-      if (effect === 'fog') {
-        for (let i = 0; i < p.length; i++) {
-          put(p.x + i, p.y, p.char);
+        p.x += 0.04 + p.speed * 0.1;
+        if (p.x >= cols) {
+          p.x = -p.length;
         }
-      } else if (effect === 'stars') {
-        put(p.x, p.y, (this.frame + p.phase) % 40 < 3 ? '+' : p.char);
-      } else {
-        put(p.x, p.y, p.char);
+      }
+      for (let i = 0; i < p.length; i++) {
+        put(p.x + i, p.y, chars[p.pick % chars.length]);
       }
     }
-
-    if (effect === 'storm' && !still) {
-      this.drawBolt(put);
-    }
-    return sky;
   }
 
-  private seed(effect: SkyEffect): Particle[] {
-    const { cols, rows } = this;
-    const area = cols * rows;
-    const pick = (chars: string[]) => chars[Math.floor(Math.random() * chars.length)];
-    const make = (count: number, build: () => Partial<Particle>): Particle[] =>
-      Array.from({ length: Math.round(count) }, () => ({
-        x: Math.random() * cols,
-        y: Math.random() * rows,
-        speed: 1,
-        char: '·',
-        phase: Math.floor(Math.random() * 40),
-        length: 1,
-        ...build()
-      }));
-
-    switch (effect) {
-      case 'rain':
-        return make(area * 0.03, () => ({ speed: 0.8 + Math.random() * 0.7, char: pick(['/', '/', "'"]) }));
+  /** Comment tombe la précipitation du moment : plus il pleut, plus c'est dense et rapide ; le vent la couche. */
+  private fallOf(sky: Sky): Fall {
+    const k = sky.intensity;
+    const lean = (perWind: number, most: number) => sky.drift * Math.min(most, perWind * sky.wind);
+    switch (sky.effect) {
       case 'storm':
-        return make(area * 0.05, () => ({ speed: 1 + Math.random() * 0.8, char: pick(['/', '/', "'"]) }));
+        return { density: 0.012 + 0.06 * k, slant: lean(0.06, 1.3), speed: (p) => (0.7 + k) * (0.8 + 0.4 * p.speed) };
       case 'drizzle':
-        return make(area * 0.016, () => ({ speed: 0.3 + Math.random() * 0.3, char: pick([':', '·', "'"]) }));
+        return { density: 0.006 + 0.016 * k, slant: lean(0.03, 0.6), speed: (p) => 0.3 + 0.3 * p.speed };
       case 'snow':
-        return make(area * 0.02, () => ({ speed: 0.1 + Math.random() * 0.18, char: pick(['*', '·', '·', '+']) }));
-      case 'fog':
-        return make(rows * 0.9, () => ({
-          speed: 0.04 + Math.random() * 0.1,
-          char: pick(['~', '-', '-']),
-          length: 6 + Math.floor(Math.random() * 12)
-        }));
-      case 'stars':
-        return make(area * 0.008, () => ({ char: pick(['·', '·', '.']) }));
+        return { density: 0.008 + 0.03 * k, slant: lean(0.11, 2.2), speed: (p) => (0.1 + 0.18 * p.speed) * (0.8 + 0.6 * k) };
       default:
-        return [];
+        return { density: 0.006 + 0.05 * k, slant: lean(0.06, 1.3), speed: (p) => (0.55 + 0.95 * k) * (0.8 + 0.4 * p.speed) };
     }
   }
 
-  private move(p: Particle, effect: SkyEffect): void {
+  private fallChar(effect: SkyEffect, p: Particle, slant: number, intensity: number): string {
+    if (effect === 'drizzle') {
+      return [':', '·', "'"][p.pick % 3];
+    }
+    if (effect === 'snow') {
+      return ['*', '·', '·', '+'][p.pick % 4];
+    }
+    // Pluie fine : des apostrophes ; pluie forte : des traits, penchés par le vent.
+    if (p.weight > 0.3 + 0.7 * intensity) {
+      return "'";
+    }
+    return Math.abs(slant) < 0.18 ? '|' : slant < 0 ? '/' : '\\';
+  }
+
+  /** Pluie, bruine, neige : elles ne tombent que sous les nuages, donc une averse passe en rideaux. */
+  private drawFall(
+    sky: Sky,
+    put: (x: number, y: number, char: string) => void,
+    moving: boolean,
+    underClouds: boolean
+  ): void {
     const { cols, rows } = this;
-    switch (effect) {
-      case 'rain':
-      case 'storm':
-        p.y += p.speed;
-        p.x -= p.speed * 0.45;
-        break;
-      case 'drizzle':
-        p.y += p.speed;
-        break;
-      case 'snow':
-        p.y += p.speed;
-        p.x += Math.sin((this.frame + p.phase) / 9) * 0.12;
-        break;
-      case 'fog':
-        p.x += p.speed;
-        break;
-      default:
+    const fall = this.fallOf(sky);
+    const key = `${sky.effect}:${cols}x${rows}`;
+    if (this.particlesFor !== key) {
+      this.particles = [];
+      this.particlesFor = key;
+    }
+
+    // Le vent décale la chute : les gouttes partent d'assez loin pour remplir tout le rectangle.
+    const shift = fall.slant * rows;
+    const from = Math.min(0, -shift);
+    const to = cols + Math.max(0, -shift);
+    const drop = (p: Particle, anywhere: boolean) => {
+      for (let tries = 0; tries < 8; tries++) {
+        const x = from + Math.random() * (to - from);
+        let top = 0;
+        if (underClouds) {
+          const base = this.cloudBase[Math.max(0, Math.min(cols - 1, Math.floor(x)))];
+          if (base < 0) {
+            continue;
+          }
+          top = base + 1;
+        }
+        p.x = x;
+        p.y = anywhere ? top + Math.random() * Math.max(1, rows - top) : top;
         return;
+      }
+      p.y = WAITING;
+    };
+
+    const target = Math.round(cols * rows * fall.density);
+    while (this.particles.length < target) {
+      const p = this.newParticle();
+      drop(p, true);
+      this.particles.push(p);
     }
-    if (p.y >= rows) {
-      p.y -= rows;
-      p.x = Math.random() * (cols + rows * 0.45);
-    }
-    if (p.x < -p.length) {
-      p.x += cols + p.length;
-    }
-    if (p.x >= cols + (effect === 'fog' ? 0 : rows * 0.45)) {
-      p.x = -p.length;
+    this.particles.length = Math.min(this.particles.length, target);
+
+    const reach = Math.abs(shift) + 2;
+    for (const p of this.particles) {
+      if (moving) {
+        if (p.y === WAITING) {
+          drop(p, false);
+        } else {
+          const speed = fall.speed(p);
+          p.y += speed;
+          p.x += speed * fall.slant;
+          if (sky.effect === 'snow') {
+            p.x += Math.sin((this.frame + p.phase) / 9) * 0.12;
+          }
+          if (p.y >= rows || p.x < -reach || p.x > cols + reach) {
+            drop(p, false);
+          }
+        }
+      }
+      if (p.y !== WAITING) {
+        put(p.x, p.y, this.fallChar(sky.effect, p, fall.slant, sky.intensity));
+      }
     }
   }
 
-  /** Un éclair en zigzag, visible quelques images, toutes les 5 à 12 secondes. */
-  private drawBolt(put: (x: number, y: number, char: string) => void): void {
+  /**
+   * Un éclair en zigzag, visible quelques images, toutes les 5 à 12 secondes. Il part
+   * d'un nuage quand il y en a un, et éclaire le fond de page un instant.
+   */
+  private drawBolt(put: (x: number, y: number, char: string) => void, fromCloud: boolean): void {
     if (!this.bolt && this.frame >= this.nextBolt) {
+      const { cols, rows } = this;
+      let x = Math.floor(cols * (0.12 + Math.random() * 0.76));
+      let start = 0;
+      if (fromCloud) {
+        for (let tries = 0; tries < 10 && this.cloudBase[x] < 0; tries++) {
+          x = Math.floor(Math.random() * cols);
+        }
+        start = Math.max(0, this.cloudBase[x]);
+      }
       const cells: [number, number, string][] = [];
-      let x = Math.floor(this.cols * (0.12 + Math.random() * 0.76));
-      for (let y = 0; y < this.rows * (0.5 + Math.random() * 0.4); y++) {
+      const end = start + (rows - start) * (0.55 + Math.random() * 0.4);
+      for (let y = start; y < end; y++) {
         const step = Math.floor(Math.random() * 3) - 1;
         cells.push([x, y, step < 0 ? '/' : step > 0 ? '\\' : '|']);
         x += step;
       }
       this.bolt = { cells, until: this.frame + 4 };
       this.nextBolt = this.frame + 70 + Math.floor(Math.random() * 100);
+      this.skyService.flash();
     }
     if (this.bolt) {
       if (this.frame > this.bolt.until) {
