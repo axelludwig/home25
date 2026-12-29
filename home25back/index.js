@@ -63,7 +63,12 @@ function validToken(token) {
 function parseCookies(req) {
     return (req.headers.cookie || '').split(';').reduce((acc, part) => {
         const i = part.indexOf('=');
-        if (i > -1) acc[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+        if (i === -1) return acc;
+        const raw = part.slice(i + 1).trim();
+        // D'autres applis du domaine posent des cookies non encodés : decodeURIComponent lèverait une erreur.
+        let value = raw;
+        try { value = decodeURIComponent(raw); } catch { /* valeur gardée telle quelle */ }
+        acc[part.slice(0, i).trim()] = value;
         return acc;
     }, {});
 }
