@@ -1,0 +1,51 @@
+[
+  {
+    "label": "cloud",
+    "url": "https://cloud.linkenparis.com",
+    "description": "my personal cloud"
+  },
+  {
+    "label": "download",
+    "url": "https://download.linkenparis.com",
+    "description": "download videos and music from youtube, tiktok, instagram and more"
+  },
+  {
+    "label": "fossason",
+    "url": "https://fossason.linkenparis.com",
+    "description": "music discord bot"
+  },
+  {
+    "label": "torrent",
+    "url": "https://torrent.linkenparis.com",
+    "description": "torrent uploader"
+  },
+  {
+    "label": "homeassistant",
+    "url": "https://homeassistant.linkenparis.com/",
+    "description": "smart home dashboard"
+  },
+  {
+    "label": "clipboard",
+    "url": "https://clipboard.linkenparis.com",
+    "description": "shared clipboard, paste and send text between devices",
+    "icon": "clipboard"
+  },
+  {
+    "label": "p2p",
+    "url": "https://p2p.linkenparis.com",
+    "description": "send big files straight from browser to browser",
+    "icon": "p2p"
+  },
+  {
+    "label": "tricount",
+    "url": "https://tricount.linkenparis.com",
+    "description": "split expenses with friends",
+    "icon": "tricount"
+  },
+  {
+    "label": "plex",
+    "url": "https://app.plex.tv/",
+    "description": "movies, shows and anime from my server",
+    "icon": "plex"
+  }
+]

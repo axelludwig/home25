@@ -1,11 +1,5 @@
-import { Component, OnInit } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-
-interface HubLink {
-  label: string;
-  url: string;
-  description: string;
-}
+import { Component, computed, inject } from '@angular/core';
+import { HubLink, HubService } from '../../core/services/hub.service';
 
 @Component({
   selector: 'app-menu',
@@ -13,33 +7,15 @@ interface HubLink {
   templateUrl: './menu.component.html',
   styleUrl: './menu.component.scss'
 })
-export class MenuComponent implements OnInit {
-  links: HubLink[] = [];
+export class MenuComponent {
+  private hub = inject(HubService);
 
-  constructor(private http: HttpClient) {}
-
-  ngOnInit(): void {
-    this.http.get<HubLink[]>('/projects.json').subscribe({
-      next: (links) => {
-        this.links = links;
-      },
-      error: () => {
-        // Fallback to avoid an empty menu if static file loading fails.
-        this.links = [
-          {
-            label: 'torrent',
-            url: 'https://torrent.linkenparis.com',
-            description: 'a space for monitoring and tools around content sharing and useful resources'
-          },
-          {
-            label: 'fossason',
-            url: 'https://fossason.linkenparis.com',
-            description: 'my main project, a living showcase website with product and design experiments'
-          }
-        ];
-      }
-    });
-  }
+  // Les liens privés rejoignent le menu uniquement une fois déverrouillé.
+  links = computed<HubLink[]>(() =>
+    this.hub.unlocked()
+      ? [...this.hub.publicLinks(), ...this.hub.privateLinks()]
+      : this.hub.publicLinks()
+  );
 
   hoveredDescription = '';
 
@@ -50,5 +26,4 @@ export class MenuComponent implements OnInit {
   onLeave(): void {
     this.hoveredDescription = '';
   }
-
 }

@@ -47,7 +47,17 @@ npm install -g pm2
 # home25back/.env
 PORT=3000
 API_KEY=ta_cle_openweathermap
+# Mot de passe pour déverrouiller les liens privés (clic x3 sur le logo)
+HUB_TAPS=10   # nombre de clics sur « linkenparis.com » qui bascule en privé
+# Secret de signature des sessions (long, aléatoire) — ex. : openssl rand -hex 32
+SESSION_SECRET=remplace_par_une_longue_chaine_aleatoire
 ```
+
+> Les liens privés vivent dans `home25back/data/private.json` (non versionné).
+> Copie `private.example.json` vers `private.json` sur le serveur et ajoute tes liens cachés.
+> Avec le déploiement GitHub Actions, ce fichier se place dans `shared/private.json` (à côté de
+> `shared/home25back.env`) : il est relié à chaque nouvelle version.
+> Ils ne sont jamais envoyés au navigateur tant que la session n'est pas authentifiée.
 
 ### Lancer le backend avec PM2
 
@@ -191,4 +201,74 @@ Nginx :80/:443
   ├── /weather, /api/*  →  PM2 home25-api  (port 3000, home25back)
   ├── *.js, *.css, …    →  Fichiers statiques dist/home25/browser/
   └── /*                →  PM2 home25-ssr  (port 4000, Angular SSR)
+```
+
+---
+
+## 6. CI/CD avec GitHub Actions
+
+Le dépôt contient maintenant deux workflows :
+
+- `.github/workflows/ci.yml` : vérifie le build SSR Angular et la syntaxe du backend à chaque push/PR.
+- `.github/workflows/deploy.yml` : build le frontend puis déploie sur le serveur Linux via SSH lors d'un push sur `main`.
+
+### Secrets GitHub à créer
+
+Dans **GitHub > Settings > Secrets and variables > Actions**, ajoute :
+
+| Secret | Exemple | Rôle |
+|--------|---------|------|
+| `SSH_HOST` | `203.0.113.10` | IP ou domaine du serveur |
+| `SSH_USER` | `deploy` | Utilisateur SSH |
+| `SSH_KEY` | clé privée OpenSSH | Clé privée utilisée par GitHub Actions |
+| `SSH_TARGET_PATH` | `/var/www/home25` | Dossier racine des releases |
+
+### Préparation du serveur pour la CD
+
+Installer les dépendances système une seule fois :
+
+```bash
+sudo apt update
+sudo apt install -y nginx nodejs npm
+sudo npm install -g pm2
+```
+
+Créer l'arborescence cible :
+
+```bash
+sudo mkdir -p /var/www/home25/{incoming,releases,shared}
+sudo chown -R deploy:deploy /var/www/home25
+```
+
+Créer le fichier d'environnement backend partagé :
+
+```bash
+cat >/var/www/home25/shared/home25back.env <<'EOF'
+PORT=3000
+API_KEY=ta_cle_openweathermap
+EOF
+```
+
+### Premier déploiement
+
+Le premier push sur `main` va :
+
+1. builder le frontend SSR dans GitHub Actions ;
+2. envoyer une archive sur le serveur ;
+3. installer les dépendances `production` pour le front et le back ;
+4. basculer le symlink `/var/www/home25/current` vers la nouvelle release ;
+5. lancer ou recharger PM2 avec `ecosystem.config.cjs`.
+
+### Logique de release côté serveur
+
+Le workflow garde les 5 dernières releases dans :
+
+```bash
+/var/www/home25/releases/
+```
+
+La release active est toujours :
+
+```bash
+/var/www/home25/current
 ```

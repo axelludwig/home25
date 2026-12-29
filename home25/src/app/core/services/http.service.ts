@@ -6,14 +6,11 @@ import { environment } from '../../../environments/environment';
     providedIn: 'root'
 })
 export class HttpService {
-    private baseUrl = environment.apiUrl;
+    private baseUrl = environment.apiBase;
 
-    constructor(private http: HttpClient) { 
-        console.log('API URL:', this.baseUrl);
-    }
+    constructor(private http: HttpClient) { }
 
     getWeather(lat: number, lon: number) {
         return this.http.get(`${this.baseUrl}/weather?lat=${lat}&lon=${lon}`);
     }
-
 }

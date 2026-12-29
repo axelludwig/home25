@@ -1,12 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-skin="flat">
 <head>
   <meta charset="utf-8">
   <title>Home25</title>
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@300;400;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <!-- Couleur du ciel dès le chargement : la dernière calculée, sinon une teinte neutre selon l'heure. -->
+  <script>
+    (function () {
+      try {
+        var color = localStorage.getItem('hub_sky');
+        if (!/^#[0-9a-f]{6}$/i.test(color || '')) {
+          var hour = new Date().getHours();
+          color = hour < 7 || hour >= 20 ? '#2a3a48' : '#687f8c';
+        }
+        document.documentElement.style.setProperty('--ui-bg-base', color);
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <app-root></app-root>

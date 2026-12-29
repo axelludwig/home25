@@ -4,7 +4,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 0.95rem;
-    font-family: 'Neue Haas Display', sans-serif;
+    font-family: var(--ui-font-display);
     font-weight: 400;
     font-size: clamp(1.05rem, 1.9vw, 1.95rem);
     color: var(--ui-text);
@@ -32,7 +32,7 @@
 }
 
 .sep {
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--ui-sep);
     font-weight: 400;
     line-height: 1;
 }
@@ -40,7 +40,7 @@
 .description {
     margin: 0.85rem 0 0;
     max-width: 62ch;
-    font-family: 'Neue Haas Display', sans-serif;
+    font-family: var(--ui-font-body);
     font-weight: 400;
     font-size: clamp(0.9rem, 1.2vw, 1.05rem);
     line-height: 1.25;

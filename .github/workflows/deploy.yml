@@ -1,0 +1,101 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            home25/package-lock.json
+            home25back/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: home25
+        run: npm ci
+
+      - name: Build frontend SSR
+        working-directory: home25
+        run: npm run build -- --configuration production
+
+      - name: Prepare release archive
+        run: |
+          tar -czf release.tgz \
+            ecosystem.config.cjs \
+            home25/dist \
+            home25/package.json \
+            home25/package-lock.json \
+            home25back/index.js \
+            home25back/data/public.json \
+            home25back/package.json \
+            home25back/package-lock.json
+
+      - name: Upload release archive
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          source: release.tgz
+          target: ${{ secrets.SSH_TARGET_PATH }}/incoming
+
+      - name: Activate release
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          SSH_TARGET_PATH: ${{ secrets.SSH_TARGET_PATH }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          envs: GITHUB_SHA,SSH_TARGET_PATH
+          script: |
+            set -e
+
+            RELEASE_DIR="$SSH_TARGET_PATH/releases/$GITHUB_SHA"
+            mkdir -p "$SSH_TARGET_PATH/releases" "$SSH_TARGET_PATH/shared" "$SSH_TARGET_PATH/incoming"
+            rm -rf "$RELEASE_DIR"
+            mkdir -p "$RELEASE_DIR"
+
+            tar -xzf "$SSH_TARGET_PATH/incoming/release.tgz" -C "$RELEASE_DIR"
+
+            if [ ! -f "$SSH_TARGET_PATH/shared/home25back.env" ]; then
+              echo "Missing shared env file: $SSH_TARGET_PATH/shared/home25back.env"
+              exit 1
+            fi
+
+            ln -sfn "$SSH_TARGET_PATH/shared/home25back.env" "$RELEASE_DIR/home25back/.env"
+
+            # Liens privés : jamais dans le dépôt, gardés dans shared/ d'une mise en ligne à l'autre.
+            if [ -f "$SSH_TARGET_PATH/shared/private.json" ]; then
+              ln -sfn "$SSH_TARGET_PATH/shared/private.json" "$RELEASE_DIR/home25back/data/private.json"
+            else
+              echo "No shared/private.json: private links will be empty."
+            fi
+
+            cd "$RELEASE_DIR/home25"
+            npm ci --omit=dev
+
+            cd "$RELEASE_DIR/home25back"
+            npm ci --omit=dev
+
+            ln -sfn "$RELEASE_DIR" "$SSH_TARGET_PATH/current"
+
+            pm2 startOrReload "$SSH_TARGET_PATH/current/ecosystem.config.cjs" --env production
+            pm2 save
+
+            ls -1dt "$SSH_TARGET_PATH"/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf

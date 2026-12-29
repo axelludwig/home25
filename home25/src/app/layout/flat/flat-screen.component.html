@@ -1,0 +1,59 @@
+<div class="screen" [class.ready]="ready()">
+  <header class="top">
+    <button class="brand" type="button" (click)="onBrandClick()" aria-label="linkenparis.com">linkenparis.com</button>
+
+    <div class="status">
+      <span class="readout">time {{ time }}</span>
+      <!-- Emplacement de largeur fixe : la météo qui arrive ne déplace pas l'heure. -->
+      <span class="readout slot" [style.min-width.ch]="weatherWidth">
+        @if (weatherText(); as text) {
+        <span class="arrive">{{ text }}</span>
+        } @else {
+        <span class="skeleton" role="status" aria-label="météo en cours de chargement"></span>
+        }
+      </span>
+    </div>
+  </header>
+
+  <section class="launcher">
+    <nav #strip class="strip" aria-label="applications" (scroll)="onScroll()" (wheel)="onWheel($event)"
+      (pointerdown)="onGrab()" (touchstart)="onGrab()">
+      @for (item of loop(); track item.key; let band = $index) {
+      <button class="name" type="button" [class.on]="item.i === selected()"
+        [attr.tabindex]="item.copy === 1 ? null : -1" [attr.aria-hidden]="item.copy === 1 ? null : true"
+        (click)="goTo(band)" (focus)="goTo(band)">{{ item.link.label }}</button>
+      <span class="sep" aria-hidden="true">|</span>
+      }
+    </nav>
+
+    <div class="position">
+      <span class="gauge">
+        @for (link of links(); track link.label; let i = $index) {
+        <button class="cell" type="button" [class.on]="i === selected()" (click)="goToLink(i)"
+          [attr.aria-label]="link.label" [attr.aria-current]="i === selected() ? 'true' : null"></button>
+        }
+      </span>
+      <span class="readout">{{ count() }}</span>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div class="about">
+      <p class="about-text">{{ current()?.description }}</p>
+      <p class="readout">{{ host() }}</p>
+    </div>
+    <a class="stage" [href]="current()?.url" target="_blank" rel="noopener noreferrer"
+      [attr.aria-label]="'ouvrir ' + (current()?.label ?? '')">
+      <app-ascii-stage [icon]="icon()" [effect]="sky?.effect ?? 'none'"></app-ascii-stage>
+    </a>
+  </section>
+
+  <footer class="hints">
+    <span class="hint"><kbd>← →</kbd>défiler</span>
+    <span class="hint"><kbd>↵</kbd>ouvrir</span>
+    @if (dev) {
+    <span class="hint"><kbd>W</kbd>temps de test{{ sky && sky.key ? ' · ' + sky.key : '' }}</span>
+    <span class="hint"><kbd>H</kbd>heure de test{{ testHours ? ' · +' + testHours + ' h' : '' }}</span>
+    }
+  </footer>
+</div>

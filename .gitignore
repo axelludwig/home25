@@ -1,6 +1,9 @@
 .env
 node_modules
 
+# Liens privés du hub : jamais versionnés
+home25back/data/private.json
+
 # Logs
 logs
 *.log

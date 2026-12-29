@@ -1,5 +1,5 @@
 <nav class="menu" aria-label="Project navigation">
-    @for (link of links; track link.label; let isLast = $last) {
+    @for (link of links(); track link.label; let isLast = $last) {
     <a class="item" [href]="link.url" target="_blank" rel="noopener noreferrer" (mouseenter)="onHover(link)"
         (focus)="onHover(link)" (mouseleave)="onLeave()" (blur)="onLeave()">
         {{ link.label }}
