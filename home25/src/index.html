@@ -5,7 +5,10 @@
   <title>Home25</title>
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <!-- Icônes fixes (tools/favicon-static.mjs) ; FaviconService les remplace par l'icône animée. -->
+  <link rel="icon" href="favicon.ico?v=2" sizes="48x48">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -20,6 +23,12 @@
         }
         document.documentElement.style.setProperty('--ui-bg-base', color);
       } catch (e) {}
+      // La nuit (20 h à 7 h), le nuage de l'icône dort déjà avant que l'application ne l'anime.
+      var now = new Date().getHours();
+      var icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+      if (icon && (now < 7 || now >= 20)) {
+        icon.href = 'favicon-night.svg';
+      }
     })();
   </script>
 </head>
