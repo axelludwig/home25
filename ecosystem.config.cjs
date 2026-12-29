@@ -10,7 +10,7 @@ module.exports = {
       script: 'index.js',
       env_production: {
         NODE_ENV: 'production',
-        PORT: 3000,
+        PORT: 3110, // 3000 est déjà pris sur zerveur
       },
     },
     {
@@ -20,7 +20,7 @@ module.exports = {
       interpreter: 'node',
       env_production: {
         NODE_ENV: 'production',
-        PORT: 4000,
+        PORT: 4010,
       },
     },
   ],
