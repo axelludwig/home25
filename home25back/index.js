@@ -3,9 +3,12 @@ const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 
 const app = express();
+// Derrière nginx (même machine) : req.ip devient l'adresse du visiteur, et non 127.0.0.1.
+app.set('trust proxy', 'loopback');
 const PORT = process.env.PORT || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
@@ -130,16 +133,75 @@ app.post('/api/logout', (req, res) => {
     res.json({ ok: true });
 });
 
-// Proxy météo : la clé OpenWeather reste côté serveur.
-app.get('/api/weather', (req, res) => {
-    const { lat, lon } = req.query;
-    if (!lat || !lon) {
-        return res.status(400).json({ error: 'please provide lat and lon' });
+// --- position d'après l'adresse IP (quand le navigateur n'a pas de position précise) ---
+// ip2location.io est la base qui situe le mieux les box françaises (les autres répondent souvent Paris).
+// Sans clé : 1000 recherches par jour, d'où le cache par adresse.
+const PARIS = { lat: 48.8566, lon: 2.3522 };
+const GEO_TTL = 6 * 60 * 60 * 1000;
+const GEO_RETRY = 10 * 60 * 1000; // après un échec, on ne redemande pas tout de suite
+const GEO_MAX = 2000;
+const geoCache = new Map(); // adresse ('' = la sortie du serveur) -> { coords, until }
+
+const localNets = new net.BlockList();
+localNets.addSubnet('10.0.0.0', 8);
+localNets.addSubnet('172.16.0.0', 12);
+localNets.addSubnet('192.168.0.0', 16);
+localNets.addSubnet('127.0.0.0', 8);
+localNets.addSubnet('169.254.0.0', 16);
+localNets.addSubnet('100.64.0.0', 10);
+localNets.addAddress('::1', 'ipv6');
+localNets.addSubnet('fc00::', 7, 'ipv6');
+localNets.addSubnet('fe80::', 10, 'ipv6');
+
+// Une adresse du réseau local (visiteur à côté du serveur) ne se situe pas : '' fait chercher
+// l'adresse publique du serveur, qui est au même endroit.
+function lookupAddress(rawIp) {
+    const ip = String(rawIp || '').replace(/^::ffff:/i, '');
+    const family = net.isIP(ip);
+    if (!family || localNets.check(ip, family === 6 ? 'ipv6' : 'ipv4')) return '';
+    return ip;
+}
+
+async function locateByIp(rawIp) {
+    const ip = lookupAddress(rawIp);
+    const hit = geoCache.get(ip);
+    if (hit && hit.until > Date.now()) return hit.coords;
+
+    let coords = null;
+    try {
+        const query = ip ? `?ip=${encodeURIComponent(ip)}` : '';
+        const r = await fetch(`https://api.ip2location.io/${query}`, { signal: AbortSignal.timeout(4000) });
+        const d = await r.json();
+        const known = typeof d.latitude === 'number' && typeof d.longitude === 'number'
+            && (d.latitude !== 0 || d.longitude !== 0);
+        if (known) coords = { lat: d.latitude, lon: d.longitude };
+    } catch (err) {
+        console.warn('⚠  Position par IP indisponible :', err.message);
     }
-    fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${process.env.API_KEY}&units=metric&lang=en`)
-        .then((r) => r.json())
-        .then((data) => res.json(data))
-        .catch(() => res.status(500).json({ error: 'error retrieving weather data' }));
+    if (geoCache.size >= GEO_MAX) geoCache.clear();
+    geoCache.set(ip, { coords, until: Date.now() + (coords ? GEO_TTL : GEO_RETRY) });
+    return coords;
+}
+
+// Proxy météo : la clé OpenWeather reste côté serveur.
+// Avec lat et lon : météo de ce point. Sans : position d'après l'adresse IP, et Paris en dernier recours.
+app.get('/api/weather', async (req, res) => {
+    const { lat, lon } = req.query;
+    let coords;
+    if (typeof lat === 'string' && typeof lon === 'string' && lat !== '' && lon !== '') {
+        coords = { lat: Number(lat), lon: Number(lon) };
+        if (!(Math.abs(coords.lat) <= 90) || !(Math.abs(coords.lon) <= 180)) {
+            return res.status(400).json({ error: 'invalid lat or lon' });
+        }
+    } else {
+        coords = (await locateByIp(req.ip)) || PARIS;
+    }
+    try {
+        const r = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${coords.lat}&lon=${coords.lon}&appid=${process.env.API_KEY}&units=metric&lang=en`);
+        res.json(await r.json());
+    } catch {
+        res.status(500).json({ error: 'error retrieving weather data' });
+    }
 });
 
 app.get('/', (req, res) => res.send('linkenparis hub api ✅'));

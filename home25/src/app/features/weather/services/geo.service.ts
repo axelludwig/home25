@@ -8,7 +8,6 @@ export interface Coordinates {
     longitude: number;
 }
 
-const PARIS: Coordinates = { latitude: 48.8566, longitude: 2.3522 };
 /** Au-delà de cette marge d'erreur annoncée, la position du navigateur est ignorée. */
 const PRECISE_METERS = 1000;
 
@@ -31,16 +30,17 @@ export class GeolocationService {
     /**
      * Position pour la météo. Le navigateur n'est cru que s'il annonce une position
      * précise (GPS d'un téléphone) : sur un ordinateur, il devine d'après le réseau
-     * et se trompe souvent de ville. Dans tous les autres cas, c'est Paris.
+     * et se trompe souvent de ville. Dans tous les autres cas, la réponse est `null` :
+     * le serveur situe alors le visiteur d'après son adresse IP.
      */
-    getCurrentPosition(): Observable<Coordinates> {
-        return new Observable<Coordinates>(observer => {
-            const done = (coords: Coordinates) => {
+    getCurrentPosition(): Observable<Coordinates | null> {
+        return new Observable<Coordinates | null>(observer => {
+            const done = (coords: Coordinates | null) => {
                 observer.next(coords);
                 observer.complete();
             };
             if (!isPlatformBrowser(this.platformId) || !('geolocation' in navigator)) {
-                done(PARIS);
+                done(null);
                 return;
             }
 
@@ -49,9 +49,9 @@ export class GeolocationService {
                     done(
                         pos.coords.accuracy <= PRECISE_METERS
                             ? { latitude: pos.coords.latitude, longitude: pos.coords.longitude }
-                            : PARIS
+                            : null
                     ),
-                () => done(PARIS),
+                () => done(null),
                 {
                     enableHighAccuracy: true,
                     timeout: 5000,

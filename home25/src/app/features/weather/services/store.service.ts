@@ -71,7 +71,7 @@ export class StoreService {
         }
 
         this.geoService.getCurrentPosition().subscribe((coords) => {
-            this.weatherService.getWeather(coords.latitude, coords.longitude).subscribe((weather) => {
+            this.weatherService.getWeather(coords).subscribe((weather) => {
                 this.weatherData = weather;
                 console.log('Weather data:', weather);
             });
