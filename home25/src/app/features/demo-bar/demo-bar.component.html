@@ -1,0 +1,36 @@
+<div class="row">
+  <div class="player">
+    <button type="button" (click)="demo.step(-1)" aria-label="scène précédente">←</button>
+    <button type="button" class="play" (click)="demo.togglePlay()">{{ demo.playing() ? 'pause' : 'lecture' }}</button>
+    <button type="button" (click)="demo.step(1)" aria-label="scène suivante">→</button>
+    <span class="scene">{{ demo.label() }}</span>
+  </div>
+  <div class="families" role="group" aria-label="temps">
+    @for (family of families; track family.key) {
+    <button type="button" [class.on]="demo.state().family === family.key"
+      [attr.aria-pressed]="demo.state().family === family.key" (click)="demo.chooseFamily(family.key)">{{ family.label }}</button>
+    }
+  </div>
+  <button type="button" class="close" (click)="closed.emit()"><kbd>échap</kbd>quitter</button>
+</div>
+<div class="row sliders">
+  <label class="hour">
+    <span>heure <output>{{ demo.time() }}</output></span>
+    <span class="track">
+      <input type="range" min="0" max="1439" step="1" [value]="minutes()" [attr.aria-valuetext]="demo.time()"
+        (input)="demo.adjust({ clock: value($event) * 60 })">
+      @for (mark of marks(); track $index) {
+      <i [style.--at]="mark" aria-hidden="true"></i>
+      }
+    </span>
+  </label>
+  <label>
+    <span>nuages <output>{{ cover() }} %</output></span>
+    <input type="range" min="0" max="100" step="1" [value]="cover()" [disabled]="demo.state().family === 'fog'"
+      (input)="demo.adjust({ cover: value($event) / 100 })">
+  </label>
+  <label>
+    <span>vent <output>{{ wind() }} m/s</output></span>
+    <input type="range" min="0" max="20" step="1" [value]="wind()" (input)="demo.adjust({ wind: value($event) })">
+  </label>
+</div>

@@ -18,11 +18,18 @@ import {
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { iconFor } from '../../core/ascii/ascii-icons';
+import { DemoService } from '../../core/services/demo.service';
 import { HubLink, HubService } from '../../core/services/hub.service';
 import { Sky, SkyService } from '../../core/services/sky.service';
+import { SunView, sunView } from '../../core/sky/sun';
 import { AsciiStageComponent } from '../../features/ascii-stage/ascii-stage.component';
+import { DemoBarComponent } from '../../features/demo-bar/demo-bar.component';
 import { SkyBackdropComponent } from '../../features/sky-backdrop/sky-backdrop.component';
+import { SkySunComponent } from '../../features/sky-sun/sky-sun.component';
 import { StoreService } from '../../features/weather/services/store.service';
+
+/** Cadence du ciel pendant la démo : la journée y défile, une fois par seconde ferait des à-coups. */
+const DEMO_MS = 50;
 
 /**
  * Écran « flat » : grands noms sur une bande à défilement latéral, icône ASCII
@@ -30,13 +37,14 @@ import { StoreService } from '../../features/weather/services/store.service';
  */
 @Component({
   selector: 'app-flat-screen',
-  imports: [AsciiStageComponent, SkyBackdropComponent],
+  imports: [AsciiStageComponent, DemoBarComponent, SkyBackdropComponent, SkySunComponent],
   templateUrl: './flat-screen.component.html',
   styleUrl: './flat-screen.component.scss'
 })
 export class FlatScreenComponent implements OnInit, OnDestroy {
   readonly hub = inject(HubService);
   readonly store = inject(StoreService);
+  readonly demo = inject(DemoService);
   private readonly skyService = inject(SkyService);
   private readonly document = inject(DOCUMENT);
 
@@ -83,10 +91,18 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
 
   time = '';
   sky: Sky | null = null;
+  sun: SunView | null = null;
 
+  @ViewChild('stage') private stage?: ElementRef<HTMLElement>;
   @ViewChild('strip') private strip?: ElementRef<HTMLElement>;
 
   private tick: ReturnType<typeof setInterval> | null = null;
+  private demoTimer: ReturnType<typeof setInterval> | null = null;
+  private demoTick = 0;
+  /** Couleur affichée pendant la démo (rouge, vert, bleu) : elle rejoint en douceur celle du ciel. */
+  private demoColor: number[] | null = null;
+  /** Couleur d'avant la démo, à remettre si la météo n'est toujours pas arrivée. */
+  private colorBefore = '';
   private brandClicks = 0;
   private brandTimer: ReturnType<typeof setTimeout> | null = null;
   private wheelTimer: ReturnType<typeof setTimeout> | null = null;
@@ -126,6 +142,9 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
     }
     this.refresh();
     this.tick = setInterval(() => this.refresh(), 1000);
+    if (new URLSearchParams(window.location.search).has('demo')) {
+      this.openDemo();
+    }
     // La police arrive après le premier rendu et change les largeurs : on se recale,
     // puis on révèle l'écran. Sans réponse de la police, on révèle quand même vite.
     const reveal = () => requestAnimationFrame(() => this.ready.set(true));
@@ -140,6 +159,9 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     if (this.tick) {
       clearInterval(this.tick);
+    }
+    if (this.demoTimer) {
+      clearInterval(this.demoTimer);
     }
     if (this.brandTimer) {
       clearTimeout(this.brandTimer);
@@ -157,6 +179,10 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
 
   /** Heure, puis couleur du ciel d'après la météo du moment. */
   private refresh(): void {
+    if (this.demo.open()) {
+      this.refreshDemo();
+      return;
+    }
     this.time = new Intl.DateTimeFormat('fr-FR', {
       hour: '2-digit',
       minute: '2-digit',
@@ -188,6 +214,76 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
       }
     }
     this.sky = sky ?? this.sky;
+    this.placeSun();
+  }
+
+  /** Cale la course du soleil sur le rectangle ASCII ; l'horizon est la ligne du bas de page. */
+  private placeSun(): void {
+    const box = this.stage?.nativeElement.getBoundingClientRect();
+    const footer = this.document.querySelector('.hints')?.getBoundingClientRect();
+    this.sun =
+      this.sky && box?.width && footer
+        ? sunView(this.sky, { left: box.left, right: box.right, top: box.top, horizon: footer.top })
+        : null;
+  }
+
+  // ---------- mode démo ----------
+
+  openDemo(): void {
+    const root = this.document.documentElement;
+    this.colorBefore = root.style.getPropertyValue('--ui-bg-base');
+    // Coupe le fondu lent du fond (styles.scss) : c'est `refreshDemo` qui lisse la couleur.
+    root.toggleAttribute('data-demo', true);
+    this.demoColor = null;
+    this.demoTick = performance.now();
+    this.demo.start(this.skyService.sunClock(this.store.weatherData), this.reducedMotion());
+    this.demoTimer = setInterval(() => this.refresh(), DEMO_MS);
+    this.refresh();
+  }
+
+  closeDemo(): void {
+    if (this.demoTimer) {
+      clearInterval(this.demoTimer);
+      this.demoTimer = null;
+    }
+    this.demo.stop();
+    const root = this.document.documentElement;
+    root.toggleAttribute('data-demo', false);
+    root.style.setProperty('--ui-bg-base', this.colorBefore);
+    // Sans `?demo` dans l'adresse, un rechargement ne relance pas la démo.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('demo')) {
+      url.searchParams.delete('demo');
+      window.history.replaceState(window.history.state, '', url);
+    }
+    this.sky = null;
+    this.refresh();
+  }
+
+  /** Avance la démo ; rien de ce qu'elle montre n'est mémorisé. */
+  private refreshDemo(): void {
+    const now = performance.now();
+    const seconds = (now - this.demoTick) / 1000;
+    this.demoTick = now;
+    this.demo.tick(seconds, this.skyService.sunClock(this.store.weatherData));
+    this.time = this.demo.time();
+    this.sky = this.skyService.read(this.store.weatherData);
+    this.placeSun();
+    if (!this.sky) {
+      return;
+    }
+    const target = [1, 3, 5].map((i) => parseInt(this.sky!.color.slice(i, i + 2), 16));
+    const shown = this.demoColor;
+    const ease = 1 - Math.exp(-seconds / 0.35);
+    this.demoColor = shown && !this.reducedMotion() ? shown.map((c, i) => c + (target[i] - c) * ease) : target;
+    this.document.documentElement.style.setProperty(
+      '--ui-bg-base',
+      `rgb(${this.demoColor.map((c) => c.toFixed(1)).join(' ')})`
+    );
+  }
+
+  private reducedMotion(): boolean {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   /** Largeur réservée à la météo, en caractères : celle du texte de la dernière visite. */
@@ -195,6 +291,9 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
 
   /** Ligne météo, par exemple « paris 10°C · overcast clouds » ; vide tant qu'elle charge. */
   weatherText(): string {
+    if (this.demo.open()) {
+      return `démo · ${this.demo.label()}`;
+    }
     const weather = this.store.weatherData;
     if (!weather?.weather?.[0]) {
       return '';
@@ -219,6 +318,7 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
   /** Ajoute des copies si l'écran est plus large que ce que la bande peut couvrir. */
   @HostListener('window:resize')
   fitCopies(): void {
+    this.placeSun();
     const el = this.strip?.nativeElement;
     const offsets = this.offsets();
     const count = this.links().length;
@@ -286,7 +386,7 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
     if (!el) {
       return;
     }
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (this.reducedMotion()) {
       this.stopGlide();
       el.scrollLeft = left;
       return;
@@ -430,6 +530,11 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
   @HostListener('document:keydown', ['$event'])
   onKey(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
+    // Avant le tri des champs : `Échap` marche aussi quand un curseur de la démo a la main.
+    if (event.key === 'Escape' && this.demo.open()) {
+      this.closeDemo();
+      return;
+    }
     if (target?.tagName === 'INPUT' || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
@@ -442,10 +547,18 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
         event.preventDefault();
         this.stepBy(-1);
         break;
+      case 'd':
+      case 'D':
+        if (this.demo.open()) {
+          this.closeDemo();
+        } else {
+          this.openDemo();
+        }
+        break;
       case 'w':
       case 'W':
         // Outil de test, en développement seulement : fait défiler les ciels (pluie, neige, orage...).
-        if (isDevMode()) {
+        if (isDevMode() && !this.demo.open()) {
           this.skyService.cyclePreview();
           this.refresh();
         }
@@ -453,7 +566,7 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
       case 'h':
       case 'H':
         // Outil de test, en développement seulement : avance l'heure du ciel d'une heure.
-        if (isDevMode()) {
+        if (isDevMode() && !this.demo.open()) {
           this.skyService.advanceHour();
           this.refresh();
         }
@@ -461,7 +574,7 @@ export class FlatScreenComponent implements OnInit, OnDestroy {
       case 'c':
       case 'C':
         // Outil de test, en développement seulement : fait défiler la couverture nuageuse (0 à 100 %).
-        if (isDevMode()) {
+        if (isDevMode() && !this.demo.open()) {
           this.skyService.cycleCover();
           this.refresh();
         }

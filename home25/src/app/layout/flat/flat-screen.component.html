@@ -1,4 +1,5 @@
-<!-- Derrière tout l'écran : la nappe de nuages du moment. -->
+<!-- Derrière tout l'écran : le soleil ou la lune, puis la nappe de nuages du moment. -->
+<app-sky-sun [view]="sun"></app-sky-sun>
 <app-sky-backdrop [sky]="sky"></app-sky-backdrop>
 
 <div class="screen" [class.ready]="ready()">
@@ -41,23 +42,33 @@
   </section>
 
   <section class="feature">
-    <div class="about">
+    <!-- Le ciel en caractères occupe toute la largeur ; l'icône reste dans la case du lien. -->
+    <app-ascii-stage [icon]="icon()" [sky]="sky" [sun]="sun" [iconBox]="stage" [textBox]="about"></app-ascii-stage>
+    <div #about class="about">
       <p class="about-text">{{ current()?.description }}</p>
       <p class="readout">{{ host() }}</p>
     </div>
-    <a class="stage" [href]="current()?.url" target="_blank" rel="noopener noreferrer"
+    <a #stage class="stage" [href]="current()?.url" target="_blank" rel="noopener noreferrer"
       [attr.aria-label]="'ouvrir ' + (current()?.label ?? '')">
-      <app-ascii-stage [icon]="icon()" [sky]="sky"></app-ascii-stage>
     </a>
   </section>
 
+  @if (demo.open()) {
+  <footer class="hints">
+    @defer (on immediate) {
+    <app-demo-bar (closed)="closeDemo()"></app-demo-bar>
+    }
+  </footer>
+  } @else {
   <footer class="hints">
     <span class="hint"><kbd>← →</kbd>défiler</span>
     <span class="hint"><kbd>↵</kbd>ouvrir</span>
+    <button class="hint" type="button" (click)="openDemo()" (keydown.enter)="$event.stopPropagation()"><kbd>D</kbd>démo</button>
     @if (dev) {
     <span class="hint"><kbd>W</kbd>temps de test{{ sky && sky.key ? ' · ' + sky.key : '' }}</span>
     <span class="hint"><kbd>H</kbd>heure de test{{ testHours ? ' · +' + testHours + ' h' : '' }}</span>
     <span class="hint"><kbd>C</kbd>nuages de test{{ testCover === null ? '' : ' · ' + testCover + ' %' }}</span>
     }
   </footer>
+  }
 </div>

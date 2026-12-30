@@ -1,5 +1,6 @@
 import { DOCUMENT, isPlatformBrowser } from '@angular/common';
 import { Inject, Injectable, NgZone, PLATFORM_ID } from '@angular/core';
+import { DemoService } from './demo.service';
 import { RESTING, STEP_MS, daySequence, frameSvg, nightSequence } from '../favicon/favicon-frames';
 
 /** Au-delà, on ne rattrape pas le retard : l'onglet dormait, on reprend simplement le fil. */
@@ -9,6 +10,7 @@ const MAX_CATCH_UP = 240;
  * Anime l'icône de l'onglet : le nuage cligne des yeux et tire des têtes le jour, il dort de 20 h
  * à 7 h (la même règle que la teinte de ciel par défaut d'`index.html`).
  *
+ * Le mode démo l'endort et le réveille avec son propre soleil.
  * `?icon=night` ou `?icon=day` force l'un ou l'autre, pour prévisualiser.
  *
  * Un onglet en arrière-plan ne réveille ses minuteries qu'une fois par seconde, puis une fois par
@@ -34,7 +36,8 @@ export class FaviconService {
   constructor(
     @Inject(PLATFORM_ID) private platformId: object,
     @Inject(DOCUMENT) private document: Document,
-    private zone: NgZone
+    private zone: NgZone,
+    private demo: DemoService
   ) {}
 
   start(): void {
@@ -69,6 +72,10 @@ export class FaviconService {
   private isNight(): boolean {
     if (this.forced) {
       return this.forced === 'night';
+    }
+    const demoNight = this.demo.night();
+    if (demoNight !== null) {
+      return demoNight;
     }
     const hour = new Date().getHours();
     return hour < 7 || hour >= 20;

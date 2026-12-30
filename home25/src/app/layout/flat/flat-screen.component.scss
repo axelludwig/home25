@@ -7,6 +7,7 @@
   /* Pastilles : le fond du moment, nettement assombri. */
   --flat-dark: color-mix(in srgb, var(--ui-bg-base) 40%, #06131b);
   --flat-pad: clamp(1.2rem, 4.4vw, 3.5rem);
+  --flat-gap: clamp(1rem, 2.4vw, 1.75rem);
 
   display: block;
   height: 100dvh;
@@ -24,7 +25,7 @@
   padding: clamp(1.2rem, 3vw, 2.25rem) var(--flat-pad) clamp(1rem, 2.4vw, 1.75rem);
   display: flex;
   flex-direction: column;
-  gap: clamp(1rem, 2.4vw, 1.75rem);
+  gap: var(--flat-gap);
 }
 
 /* Entrée : chaque bloc monte en fondu, l'un après l'autre, une fois l'écran prêt. */
@@ -223,6 +224,7 @@
 
 /* ---------- rectangle ASCII ---------- */
 .feature {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -231,6 +233,7 @@
 }
 
 .about {
+  position: relative;
   align-self: center;
   display: flex;
   flex-direction: column;
@@ -238,6 +241,8 @@
 }
 
 .about p {
+  /* Au plus près du texte : le ciel en caractères s'arrête à son bord. */
+  width: fit-content;
   margin: 0;
 }
 
@@ -254,6 +259,7 @@
 }
 
 .stage {
+  position: relative;
   min-height: 150px;
   display: flex;
   color: inherit;
@@ -261,8 +267,11 @@
   cursor: pointer;
 }
 
-.stage app-ascii-stage {
-  flex: 1;
+/* D'un bord à l'autre de l'écran, et jusqu'à la ligne du bas de page. */
+app-ascii-stage {
+  position: absolute;
+  inset: 0 calc(var(--flat-pad) * -1) calc(var(--flat-gap) * -1);
+  pointer-events: none;
 }
 
 /* ---------- touches ---------- */
@@ -285,6 +294,20 @@
   gap: 8px;
 }
 
+button.hint {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.hint:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 kbd {
   background: var(--flat-dark);
   font-family: var(--ui-font-mono);
@@ -294,6 +317,7 @@ kbd {
 }
 
 .brand:focus-visible,
+.hint:focus-visible,
 .cell:focus-visible,
 .stage:focus-visible,
 .name:focus-visible {

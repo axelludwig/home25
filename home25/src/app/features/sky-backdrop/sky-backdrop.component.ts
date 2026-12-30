@@ -17,10 +17,15 @@ const MAX_CELLS = 60000;
 const PRESENCE = 0.09;
 const DRY_TINT = [255, 255, 255];
 const WET_TINT = [10, 26, 36];
+/** Brouillard : un gris clair, pas un blanc, pour que le texte reste lisible par-dessus. */
+const FOG_TINT = [206, 217, 222];
+/** Opacité du brouillard dans ses bancs les plus épais, en bas de l'écran et en plein jour. */
+const FOG_DENSITY = 0.42;
 
 /**
  * Fond de page de l'écran « flat » : une nappe de nuages en aplat, en trois tons, qui dérive
  * avec le vent. La surface couverte égale la couverture nuageuse : rien à 0 %, tout à 100 %.
+ * Par brouillard, un voile continu la remplace, plus épais vers le bas.
  */
 @Component({
   selector: 'app-sky-backdrop',
@@ -77,6 +82,8 @@ export class SkyBackdropComponent implements AfterViewInit, OnDestroy {
   private travelled = 0;
   /** Couverture affichée : elle rejoint en douceur celle de la météo. */
   private shown = 0;
+  /** Part de brouillard affichée, de 0 à 1 : il se lève et se dissipe en douceur lui aussi. */
+  private fog = 0;
   private lastDraw = 0;
   private lastState = '';
   private frame = 0;
@@ -170,14 +177,17 @@ export class SkyBackdropComponent implements AfterViewInit, OnDestroy {
     const seconds = Math.min(0.1, elapsed / 1000);
     const sky = this.sky();
     const still = !!this.motion?.matches;
-    // La brume a son propre effet : pas de nappe par-dessus.
-    const target = sky && sky.effect !== 'fog' ? sky.cover : 0;
+    // Le brouillard remplace la nappe de nuages.
+    const foggy = sky?.effect === 'fog';
+    const target = sky && !foggy ? sky.cover : 0;
+    const fogTarget = foggy ? 1 : 0;
     const flash = !still && time < this.skyService.flashUntil;
 
     if (still) {
       // Animations réduites : nuages immobiles, redessinés seulement si le ciel change.
       this.shown = target;
-      const state = `${target}:${sky?.intensity}:${sky?.daylight.toFixed(2)}:${this.width}x${this.height}`;
+      this.fog = fogTarget;
+      const state = `${target}:${fogTarget}:${sky?.intensity}:${sky?.daylight.toFixed(2)}:${this.width}x${this.height}`;
       if (state === this.lastState) {
         return;
       }
@@ -191,7 +201,11 @@ export class SkyBackdropComponent implements AfterViewInit, OnDestroy {
       if (Math.abs(target - this.shown) < 0.002) {
         this.shown = target;
       }
-      const state = this.shown <= 0 ? 'vide' : '';
+      this.fog += (fogTarget - this.fog) * (1 - Math.exp(-seconds / 0.9));
+      if (Math.abs(fogTarget - this.fog) < 0.002) {
+        this.fog = fogTarget;
+      }
+      const state = this.shown <= 0 && this.fog <= 0 ? 'vide' : '';
       if (state && state === this.lastState) {
         return;
       }
@@ -209,7 +223,7 @@ export class SkyBackdropComponent implements AfterViewInit, OnDestroy {
     }
     const count = width * height;
     const data = image.data;
-    if (!sky || this.shown <= 0) {
+    if (!sky || (this.shown <= 0 && this.fog <= 0)) {
       context.clearRect(0, 0, width, height);
       return;
     }
@@ -252,19 +266,33 @@ export class SkyBackdropComponent implements AfterViewInit, OnDestroy {
     const a2 = a1 * 1.6;
     const a3 = a1 * 2.2;
     const edge = 0.02;
+    const cloudy = this.shown > 0;
+    const thick = this.fog * FOG_DENSITY * (0.55 + 0.45 * sky.daylight);
     for (let j = 0, i = 0; j < count; j++) {
       const v = values[j];
       let a = 0;
-      if (v > whole) {
+      if (cloudy && v > whole) {
         a = a1 * Math.min(1, (v - whole) / edge);
         if (v > dense) a += (a2 - a1) * Math.min(1, (v - dense) / edge);
         if (v > core) a += (a3 - a2) * Math.min(1, (v - core) / edge);
         if (flash) a = 0.14 + a * 1.5;
       }
-      data[i++] = tint[0];
-      data[i++] = tint[1];
-      data[i++] = tint[2];
-      data[i++] = Math.round(a * 255);
+      if (thick <= 0) {
+        data[i++] = tint[0];
+        data[i++] = tint[1];
+        data[i++] = tint[2];
+        data[i++] = Math.round(a * 255);
+        continue;
+      }
+      // Le voile passe devant ce qui reste de nuages. Ses bancs suivent le même bruit, sans contour.
+      const bank = Math.max(0, Math.min(1, (v - 0.3) / 0.4));
+      const f = thick * (0.35 + 0.65 * bank * bank * (3 - 2 * bank)) * (0.45 + (0.55 * j) / count);
+      const total = f + a * (1 - f);
+      const share = total > 0 ? f / total : 0;
+      data[i++] = tint[0] + (FOG_TINT[0] - tint[0]) * share;
+      data[i++] = tint[1] + (FOG_TINT[1] - tint[1]) * share;
+      data[i++] = tint[2] + (FOG_TINT[2] - tint[2]) * share;
+      data[i++] = Math.round(total * 255);
     }
     context.putImageData(image, 0, 0);
   }

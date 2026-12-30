@@ -75,6 +75,11 @@
     transition: background-color 1.6s ease;
 }
 
+/* Mode démo : la couleur change en continu, un fondu lent resterait toujours en retard. */
+:root[data-demo][data-skin='flat'] body {
+    transition: none;
+}
+
 html,
 body {
     height: 100%;

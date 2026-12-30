@@ -1,0 +1,174 @@
+:host {
+  --thumb: 14px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.row,
+.player,
+.families {
+  display: flex;
+  align-items: center;
+}
+
+.row {
+  flex-wrap: wrap;
+  gap: 0.6rem 1.5rem;
+}
+
+.player {
+  gap: 0.4rem;
+}
+
+.scene {
+  /* Largeur du nom le plus long : la suite de la ligne ne bouge pas d'une scène à l'autre. */
+  min-width: 9.5em;
+  margin-left: 0.4rem;
+  font-weight: 700;
+}
+
+.families {
+  gap: 0.25rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+button {
+  flex: none;
+  padding: 5px 9px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.player button,
+button.on {
+  background: var(--flat-dark);
+}
+
+.play {
+  min-width: 5em;
+}
+
+button:hover {
+  background: color-mix(in srgb, var(--flat-dark) 60%, transparent);
+}
+
+.close {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+kbd {
+  padding: 4px 7px;
+  background: var(--flat-dark);
+  font-family: var(--ui-font-mono);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.sliders label {
+  display: flex;
+  flex: 1 1 9rem;
+  align-items: center;
+  gap: 0.75rem;
+  white-space: nowrap;
+}
+
+.sliders .hour {
+  flex: 3 1 18rem;
+}
+
+output {
+  display: inline-block;
+  min-width: 3.4em;
+  font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  position: relative;
+  display: flex;
+  flex: 1;
+}
+
+input {
+  flex: 1;
+  width: 100%;
+  min-width: 4rem;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(var(--flat-line), var(--flat-line)) center / 100% 2px no-repeat;
+  cursor: pointer;
+}
+
+input:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 0;
+  background: var(--flat-accent);
+}
+
+input::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 0;
+  background: var(--flat-accent);
+}
+
+/* Repères du lever et du coucher, là où passe le centre du curseur. */
+.track i {
+  position: absolute;
+  top: 6px;
+  left: calc(var(--thumb) / 2 + var(--at) * (100% - var(--thumb)));
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  background: #ffd166;
+  pointer-events: none;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--flat-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .row {
+    gap: 0.4rem 1rem;
+  }
+
+  .families {
+    order: 1;
+    width: 100%;
+  }
+
+  .scene {
+    min-width: 0;
+  }
+
+  /* Pas de clavier : le nom de la touche ne sert à rien. */
+  .close kbd {
+    display: none;
+  }
+}

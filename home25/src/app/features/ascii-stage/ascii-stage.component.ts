@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { renderIcon } from '../../core/ascii/ascii-icons';
 import { cloudField, thresholds } from '../../core/sky/cloud-field';
+import { SunView } from '../../core/sky/sun';
 import { Sky, SkyEffect, SkyService } from '../../core/services/sky.service';
 
 interface Particle {
@@ -66,12 +67,12 @@ const WAITING = -99;
   selector: 'app-ascii-stage',
   template: `
     <pre #sky class="layer sky" aria-hidden="true"></pre>
+    <pre #star class="layer star" aria-hidden="true"></pre>
     <pre #front class="layer front" aria-hidden="true"></pre>
   `,
   styles: [
     `
       :host {
-        position: relative;
         display: block;
         overflow: hidden;
         font-family: var(--ui-font-mono, ui-monospace, monospace);
@@ -89,18 +90,31 @@ const WAITING = -99;
       .sky {
         opacity: 0.55;
       }
+      .star {
+        font-weight: 500;
+      }
     `
   ]
 })
 export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   readonly icon = input('default');
   readonly sky = input<Sky | null>(null);
+  /** Le soleil ou la lune en caractères ; `null` : aucun. */
+  readonly sun = input<SunView | null>(null);
+  /** Case où tient l'icône : le ciel, lui, remplit tout le composant. */
+  readonly iconBox = input<HTMLElement | null>(null);
+  /** Bloc de texte posé sur le ciel : ses lignes restent dégagées. */
+  readonly textBox = input<HTMLElement | null>(null);
 
   @ViewChild('sky') private skyRef!: ElementRef<HTMLPreElement>;
+  @ViewChild('star') private starRef!: ElementRef<HTMLPreElement>;
   @ViewChild('front') private frontRef!: ElementRef<HTMLPreElement>;
 
   private cols = 0;
   private rows = 0;
+  /** Taille d'un caractère, en pixels. */
+  private cellWidth = 8;
+  private cellHeight = 15;
   private particles: Particle[] = [];
   private particlesFor = '';
   private stars: Star[] = [];
@@ -118,7 +132,7 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   private pose = { turn: 0, tilt: 0 };
   private pointerSeen = false;
   private readonly onPointer = (event: PointerEvent) => {
-    const box = this.host.nativeElement.getBoundingClientRect();
+    const box = (this.iconBox() ?? this.host.nativeElement).getBoundingClientRect();
     const clamp = (value: number) => Math.max(-1, Math.min(1, value));
     // Écart au centre de l'icône, rapporté à la demi-fenêtre : 0 au centre, 1 au bord.
     const dx = clamp((event.clientX - (box.left + box.width / 2)) / (window.innerWidth / 2));
@@ -193,8 +207,10 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
   private measure(): void {
     const el = this.host.nativeElement;
     const fontSize = parseFloat(getComputedStyle(el).fontSize) || 13;
-    this.cols = Math.max(0, Math.floor(el.clientWidth / (fontSize * CHAR_WIDTH_EM)));
-    this.rows = Math.max(0, Math.floor(el.clientHeight / (fontSize * LINE_HEIGHT)));
+    this.cellWidth = fontSize * CHAR_WIDTH_EM;
+    this.cellHeight = fontSize * LINE_HEIGHT;
+    this.cols = Math.max(0, Math.floor(el.clientWidth / this.cellWidth));
+    this.rows = Math.max(0, Math.floor(el.clientHeight / this.cellHeight));
     this.cloudAt = new Uint8Array(this.cols * this.rows);
     this.cloudBase = new Int16Array(this.cols);
     this.cloudValues = new Float32Array(this.cols * this.rows);
@@ -211,7 +227,10 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
     const still = !!this.motion?.matches;
 
     // Icône : un carré à l'écran, soit deux fois plus de colonnes que de lignes.
-    const iconRows = Math.round(Math.min(rows, Math.floor(cols / 2)) * 0.82);
+    const room = this.cellsOf(this.iconBox()) ?? { left: 0, top: 0, right: cols, bottom: rows };
+    const roomCols = room.right - room.left;
+    const roomRows = room.bottom - room.top;
+    const iconRows = Math.max(1, Math.round(Math.min(roomRows, Math.floor(roomCols / 2)) * 0.82));
     const iconCols = Math.round(iconRows * (LINE_HEIGHT / CHAR_WIDTH_EM));
     if (still) {
       this.pose = { turn: 0, tilt: 0 };
@@ -222,19 +241,103 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
       this.pose.tilt += (aim.tilt - this.pose.tilt) * 0.18;
     }
     const icon = renderIcon(this.icon(), iconCols, iconRows, this.pose.turn, this.pose.tilt);
-    const left = Math.floor((cols - iconCols) / 2);
-    const top = Math.floor((rows - iconRows) / 2);
+    const left = Math.floor(room.left + (roomCols - iconCols) / 2);
+    const top = Math.floor(room.top + (roomRows - iconRows) / 2);
 
     const front = new Array<string>(cols * rows).fill(' ');
     for (let r = 0; r < iconRows; r++) {
       for (let c = 0; c < iconCols; c++) {
-        front[(top + r) * cols + left + c] = icon[r * iconCols + c];
+        if (top + r >= 0 && top + r < rows && left + c >= 0 && left + c < cols) {
+          front[(top + r) * cols + left + c] = icon[r * iconCols + c];
+        }
       }
     }
 
     const sky = this.drawSky(front, still, advance && !still);
+    this.drawStar(front, sky);
     this.frontRef.nativeElement.textContent = this.join(front);
     this.skyRef.nativeElement.textContent = this.join(sky);
+  }
+
+  /** Place d'un élément de la page, en colonnes et en lignes du composant. */
+  private cellsOf(el: Element | null): { left: number; top: number; right: number; bottom: number } | null {
+    if (!el) {
+      return null;
+    }
+    const host = this.host.nativeElement.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const wide = this.cellWidth;
+    const high = this.cellHeight;
+    return {
+      left: (box.left - host.left) / wide,
+      top: (box.top - host.top) / high,
+      right: (box.right - host.left) / wide,
+      bottom: (box.bottom - host.top) / high
+    };
+  }
+
+  /** Efface les caractères derrière chaque ligne de texte, avec un peu d'air sur les côtés. */
+  private clearText(layers: string[][]): void {
+    for (const line of Array.from(this.textBox()?.children ?? [])) {
+      const box = this.cellsOf(line)!;
+      if (box.right <= box.left) {
+        continue;
+      }
+      for (let r = Math.max(0, Math.floor(box.top - 0.2)); r < Math.min(this.rows, Math.ceil(box.bottom + 0.2)); r++) {
+        for (let c = Math.max(0, Math.floor(box.left - 1.5)); c < Math.min(this.cols, Math.ceil(box.right + 1.5)); c++) {
+          layers.forEach((cells) => (cells[r * this.cols + c] = ' '));
+        }
+      }
+    }
+  }
+
+  /** Soleil ou lune, entre l'icône et les nuages : seuls les nuages épais passent devant. */
+  private drawStar(front: string[], sky: string[]): void {
+    const view = this.sun();
+    const el = this.starRef.nativeElement;
+    if (!view) {
+      el.textContent = '';
+      this.clearText([sky]);
+      return;
+    }
+    const { cols, rows, cellWidth, cellHeight } = this;
+    const night = view.moon.opacity > view.sun.opacity;
+    const star = night ? view.moon : view.sun;
+    // Presque effacé par le mauvais temps, il ne doit pas trouer les nuages.
+    const bright = star.opacity > 0.5;
+    const box = this.host.nativeElement.getBoundingClientRect();
+    const radius = star.radius * 1.15;
+    const cx = star.x - box.left;
+    const cy = Math.max(star.y - box.top, radius);
+    const cells = new Array<string>(cols * rows).fill(' ');
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (front[i] !== ' ' || (bright ? this.cloudAt[i] > 2 : sky[i] !== ' ')) {
+          continue;
+        }
+        const dx = ((c + 0.5) * cellWidth - cx) / radius;
+        const dy = ((r + 0.5) * cellHeight - cy) / radius;
+        const char = this.starChar(dx, dy, i);
+        if (char !== ' ') {
+          cells[i] = char;
+          sky[i] = ' ';
+        }
+      }
+    }
+    el.style.color = night ? '#e6edf2' : view.color;
+    el.style.opacity = star.opacity.toFixed(2);
+    this.clearText([sky, cells]);
+    el.textContent = this.join(cells);
+  }
+
+  /** Une lueur : dense au centre, puis un grain de plus en plus rare, qui scintille doucement. */
+  private starChar(dx: number, dy: number, i: number): string {
+    const light = Math.exp(-(dx * dx + dy * dy) * 0.42);
+    const grain = (Math.imul(i + 1, 2654435761) >>> 0) / 4294967296;
+    const level = light + (grain - 0.5) * 0.3 + Math.sin(this.frame / 14 + grain * 6.28) * 0.04;
+    const ramp = ' ··:;+*#@';
+    return light < 0.03 ? ' ' : ramp[Math.max(0, Math.min(ramp.length - 1, Math.floor(level * ramp.length)))];
   }
 
   private join(cells: string[]): string {
@@ -377,14 +480,14 @@ export class AsciiStageComponent implements AfterViewInit, OnDestroy {
     };
   }
 
-  /** Brume : des traits qui glissent lentement à l'horizontale. */
+  /** Brouillard : de longs traits qui glissent lentement à l'horizontale. */
   private drawFog(put: (x: number, y: number, char: string) => void, moving: boolean): void {
     const { cols, rows } = this;
     const key = `fog:${cols}x${rows}`;
     if (this.particlesFor !== key) {
-      this.particles = Array.from({ length: Math.round(rows * 0.9) }, () => ({
+      this.particles = Array.from({ length: Math.round(rows * 2) }, () => ({
         ...this.newParticle(),
-        length: 6 + Math.floor(Math.random() * 12)
+        length: 10 + Math.floor(Math.random() * 26)
       }));
       this.particlesFor = key;
     }
